@@ -17,6 +17,7 @@
   "thm3_cu_50Hz_km_abs_nT": ["431.70", "431.72"],
   "thm3_cu_12Hz_km_dev_pct": ["125.13", "125.15"],
   "thm3_cu_50Hz_km_dev_pct": ["56.92", "56.94"],
+  "thm3_cu_50Hz_h10_x100_drude_im_nT": ["40.62", "40.63"],
   "thm3_tail_ub_over_head_12Hz_42": ["0.08427", "0.08428"],
   "thm3_au_500nm_P0_drude_Pa": ["-1.5849e-3", "-1.5847e-3"],
   "thm3_au_500nm_P0_km_Pa": ["-2.7438e-3", "-2.7434e-3"],

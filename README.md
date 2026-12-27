@@ -4,9 +4,11 @@ Independent partial result for [PC-1237 · First-principles QED or kinetic-theor
 
 ## Contents
 
-- `proof.md` — Full proofs, derivations, numerical tables, and verbatim 5-paper errata audit (Theorems 1–4).
-- `verify.py` — Self-contained symbolic (`sympy 1.14.0`), arbitrary-precision (`python-flint 0.9.0` 80-dps Arb, `mpmath 1.4.1` 60-dps), and numerical (`numpy 2.5.4`, `scipy 1.18.1`) verifier emitting canonical `SUMMARY_JSON`.
+- `proof.md` — Full proofs, derivations, numerical tables, and verbatim 5-paper errata audit (Theorems 1–4), citing `arXiv:2207.03810` (`EPL 139, 66001, 2022`) for the known plasma-limit collapse of the KM oscillating-dipole field over copper.
+- `verify.py` — Self-contained symbolic (`sympy 1.14.0`), arbitrary-precision (`python-flint 0.9.0` 80-dps Arb, `mpmath 1.4.1` 60-dps), and numerical (`numpy 2.5.4`, `scipy 1.18.1`) verifier emitting canonical `SUMMARY_JSON`, including the Drude positive-$\operatorname{Im} B_x^{(r)}$ counterexample (`50 Hz, h = 10 mm, x = 100 mm`), the `arXiv:2207.03810` spot-check, and consistency checks on `results_heavy.json`.
 - `verify.sh` — Deterministic runner (`PYTHONDONTWRITEBYTECODE=1`, single-threaded BLAS/OMP).
+- `compute_heavy.py` — Standalone script (Slurm-executed on 1 CPU core, ~67 s) reproducing the 150-point Cu oscillating-dipole scan, the full Matsubara-summed Au–Au Casimir pressure tables and tail-share percentages (bare and 5-oscillator passive Lorentz core), the degree-13 Au-scale core instability sweep, the finite-$T$ (3+1)D Dirac Landau-level check, and the real-space KM screening / dressed-bubble checks.
+- `results_heavy.json` — Output produced by `compute_heavy.py` (`elapsed_s` records wall-clock runtime; all numerical fields regenerate deterministically).
 - `tamper_test.py` — 20/20 adversarial tamper suite asserting exact expected failure substrings.
 - `data/certificates.json` — Exact rational and certified interval/numerical certificates verified by `verify.py`.
 - `summary.json` — Canonical machine-readable summary extracted from `check_output.txt`.
@@ -20,6 +22,7 @@ Independent partial result for [PC-1237 · First-principles QED or kinetic-theor
 ```bash
 PYTHONDONTWRITEBYTECODE=1 bash verify.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -B tamper_test.py
+PYTHONDONTWRITEBYTECODE=1 python3 -B compute_heavy.py
 ```
 
 ## License

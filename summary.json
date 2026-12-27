@@ -24,6 +24,7 @@
   "thm3_cu_12Hz_drude_im_nT": -123.6924,
   "thm3_cu_12Hz_km_dev_pct": 125.14,
   "thm3_cu_50Hz_drude_abs_nT": 307.1434,
+  "thm3_cu_50Hz_h10_x100_drude_im_nT": 40.6232,
   "thm3_cu_50Hz_km_abs_nT": 431.7107,
   "thm3_cu_50Hz_km_dev_pct": 56.93,
   "thm3_tail_ub_over_head_12Hz_42": 0.084275,

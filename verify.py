@@ -7,9 +7,11 @@ Verifies four theorems against data/certificates.json using:
   high-k KM instability asymptotics, and Uehling/HTL static scaling),
 - python-flint 0.9.0 (80-dps Arb interval arithmetic) & mpmath 1.4.1 (60-dps)
   certifications of exact static KM integrals, real-space screening tails,
-  massive (3+1)D Dirac orbital diamagnetism, and dressed-bubble analyticity,
-- numpy 2.5.4 / scipy 1.18.1 numerical verification of the exact passivity
-  sign theorem and 150-point Cu oscillating-dipole grid (arXiv:2611.25856),
+  massive (3+1)D Dirac static susceptibility, and dressed-bubble analyticity,
+- numpy 2.5.4 / scipy 1.18.1 numerical verification of the slab passivity
+  lemma (Im R_s >= 0), 150-point Cu dipole grid check against results_heavy.json,
+  Drude positive-Im(B_x) counterexample (50 Hz, h=10 mm, x=100 mm),
+  arXiv:2207.03810 spot-check, KM re-evaluation at arXiv:2611.25856 parameters,
   KM vs. microscopic specular Kliewer-Fuchs Casimir pressure (arXiv:2112.07283),
   and multi-oscillator Au-scale core instability onset,
 - verbatim arithmetic checks for the 5-paper primary-source errata audit.
@@ -115,7 +117,7 @@ def check_slab_passivity(rs: complex) -> None:
 
 
 def check_f_sum_rule_positivity(R_T: float, wp2: float) -> None:
-    """Enforce transverse f-sum rule bound 0 <= R_T(k) <= wp^2."""
+    """Enforce transverse f-sum rule upper bound R_T(k) <= wp^2 (and diamagnetic/orbital-only lower bound R_T(k) >= 0; net paramagnetic systems give R_T(k) < 0)."""
     if R_T < -1e-12 or R_T > wp2 * (1.0 + 1e-12):
         raise ValueError(f"Transverse f-sum rule positivity violated: R_T={R_T:.6g}, wp^2={wp2:.6g}")
 
@@ -439,7 +441,63 @@ def run_verification(certs: dict) -> dict:
     _in_interval((abs(b12_km) - b12_expt) / b12_expt * 100.0, certs["thm3_cu_12Hz_km_dev_pct"], "thm3_cu_12Hz_km_dev_pct")
     _in_interval((abs(b50_km) - b50_expt) / b50_expt * 100.0, certs["thm3_cu_50Hz_km_dev_pct"], "thm3_cu_50Hz_km_dev_pct")
     if not (b12_d.imag < 0 and b50_d.imag < 0):
-        raise ValueError("Expected negative Im(B_x) in e^{-i*w*t} convention")
+        raise ValueError("Expected negative Im(B_x) for Drude Cu at h=x=42 mm in e^{-i*w*t} convention")
+
+    # Verify counterexample: Im(R_s) >= 0 alone does NOT force Im(B_x) < 0 because J_1 changes sign
+    b50_10_100 = bx_cu(50, 0.010, 0.100, "drude")
+    if b50_10_100.imag <= 0:
+        raise ValueError(f"Expected positive Im(B_x) counterexample at 50 Hz, h=10 mm, x=100 mm: got {b50_10_100}")
+    _in_interval(b50_10_100.imag, certs["thm3_cu_50Hz_h10_x100_drude_im_nT"], "thm3_cu_50Hz_h10_x100_drude_im_nT")
+
+    # Spot-check arXiv:2207.03810 (EPL 139, 66001, 2022) half-space Cu point (omega=2 rad/s, h=x=10 mm)
+    wd_2207 = 2.0
+    kd_2207 = wd_2207 / C
+    gam_2207 = 1.38e13
+    m0_2207 = 3.14e-5
+    pref_2207 = -MU0 * m0_2207 / (4.0 * math.pi) * 1.0e9
+    def _rs_2207_hs(kp: float, mode: str) -> complex:
+        q = math.sqrt(kp * kp - kd_2207 * kd_2207)
+        if mode in ("drude", "plasma"):
+            eps = (1.0 - WP_CU * WP_CU / (wd_2207 * (wd_2207 + 1j * gam_2207))) if mode == "drude" else (1.0 - WP_CU * WP_CU / (wd_2207 * wd_2207))
+            p = np.sqrt(kp * kp - eps * kd_2207 * kd_2207)
+            if p.real < 0:
+                p = -p
+            return (q - p) / (q + p)
+        def _ig(t: float) -> complex:
+            k = kp * math.cosh(t)
+            eT = 1.0 - WP_CU * WP_CU / (wd_2207 * (wd_2207 + 1j * gam_2207)) * (1.0 + 1j * VT_CU * k / wd_2207)
+            return k / (k * k - kd_2207 * kd_2207 * eT)
+        reI = integrate.quad(lambda t: _ig(t).real, 0.0, 22.0, epsabs=0, epsrel=1e-9, limit=150)[0]
+        imI = integrate.quad(lambda t: _ig(t).imag, 0.0, 22.0, epsabs=0, epsrel=1e-9, limit=150)[0]
+        zp = (2.0 * q / math.pi) * (reI + 1j * imI)
+        return (zp - 1.0) / (zp + 1.0)
+    def _bx_2207_hs(mode: str) -> complex:
+        reB = integrate.quad(lambda kp: kp * kp * special.j1(kp * 0.010) * _rs_2207_hs(kp, mode).real * math.exp(-2.0 * 0.010 * math.sqrt(kp * kp - kd_2207 * kd_2207)), kd_2207, 30.0 / 0.010, epsabs=0, epsrel=1e-8, limit=150)[0]
+        imB = integrate.quad(lambda kp: kp * kp * special.j1(kp * 0.010) * _rs_2207_hs(kp, mode).imag * math.exp(-2.0 * 0.010 * math.sqrt(kp * kp - kd_2207 * kd_2207)), kd_2207, 30.0 / 0.010, epsabs=0, epsrel=1e-8, limit=150)[0]
+        return pref_2207 * (reB + 1j * imB)
+    b2207_d = _bx_2207_hs("drude")
+    b2207_p = _bx_2207_hs("plasma")
+    b2207_km = _bx_2207_hs("km")
+    if abs(b2207_km.real / b2207_p.real - 1.0) > 1e-4 or abs(b2207_km.imag / b2207_d.imag) > 1e-10:
+        raise ValueError(f"arXiv:2207.03810 spot-check failed: km={b2207_km}, p={b2207_p}, d={b2207_d}")
+
+    # Cross-check committed results_heavy.json produced by compute_heavy.py
+    rh_path = ROOT / "results_heavy.json"
+    if not rh_path.exists():
+        raise ValueError("Missing results_heavy.json")
+    rh = json.loads(rh_path.read_text(encoding="utf-8"))
+    if not (rh["part1_cu_dipole"]["all_150_drude_im_neg"] is True and rh["part1_cu_dipole"]["all_drude_im_rs_nonneg_and_norm_le_1"] is True):
+        raise ValueError("results_heavy.json 150-point passivity flags failed")
+    if rh["part1_cu_dipole"]["max_universal_tail_ub_over_head"] >= 1.0:
+        raise ValueError("results_heavy.json tail_ub/head bound failed")
+    r500 = rh["part2_casimir"]["bare_core_300K"]["500nm"]
+    share500 = (r500["km"]["P_Pa"] - r500["km_restr"]["P_Pa"]) / (r500["km"]["P_Pa"] - r500["drude"]["P_Pa"]) * 100.0
+    if abs(share500 - 28.07) > 0.05:
+        raise ValueError(f"results_heavy.json 500 nm tail share mismatch: {share500}")
+    if rh["part3_multiosc_instability"]["rows_5osc"][-1]["n_growing"] != 2:
+        raise ValueError("results_heavy.json 5-oscillator growing mode count mismatch at 500 k_crit")
+    if rh["part4_microscopic_arb"]["dirac_tot_thermal_landau_check"]["rel_err"] >= 1e-3:
+        raise ValueError("results_heavy.json finite-T Dirac Landau-level check exceeded 1e-3 rel_err")
 
     # Universal tail bound at worst corner (fd=12 Hz, h=42 mm, x=42 mm)
     j11 = float(special.jn_zeros(1, 1)[0])
@@ -534,6 +592,7 @@ def run_verification(certs: dict) -> dict:
         "thm3_cu_12Hz_drude_im_nT": round(b12_d.imag, 4),
         "thm3_cu_12Hz_km_dev_pct": round((abs(b12_km) - b12_expt) / b12_expt * 100.0, 2),
         "thm3_cu_50Hz_drude_abs_nT": round(abs(b50_d), 4),
+        "thm3_cu_50Hz_h10_x100_drude_im_nT": round(b50_10_100.imag, 4),
         "thm3_cu_50Hz_km_abs_nT": round(abs(b50_km), 4),
         "thm3_cu_50Hz_km_dev_pct": round((abs(b50_km) - b50_expt) / b50_expt * 100.0, 2),
         "thm3_tail_ub_over_head_12Hz_42": round(tail_ratio_12, 6),
