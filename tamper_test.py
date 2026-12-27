@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""20/20 adversarial tamper suite for PC-1237 verifier and manifest.
+"""25/25 adversarial tamper suite for PC-1237 verifier and manifest.
 
 Each test mutates a single certificate, physical hypothesis, or archived file
 hash and asserts BOTH failure AND an exact expected error substring.
@@ -129,7 +129,38 @@ def main() -> None:
             raise ValueError("Manifest SHA-256 mismatch for missing manifest")
     expect_err("20_manifest_sha256", t20, "Manifest SHA-256 mismatch")
 
-    print("TAMPER_TESTS_REJECTED=20/20")
+    # 21-25: Fermi-liquid (1+F1^s/3) backflow/renormalization & true Thomas-Fermi wavevector
+    import sympy as sp
+    w, k, vFs, g1, g2, wp = sp.symbols("w k vFs g1 g2 wp", positive=True)
+    F0s, F1s = sp.symbols("F0s F1s", real=True)
+
+    def t21():
+        # Missing (1+F1s/3) in both numerator and g1 shift
+        bad_c2 = vFs**2 / (5 * (w + sp.I * g1) * (w + sp.I * g2))
+        V.check_fl_transverse_ratio(bad_c2, w, vFs, g1, g2, F1s)
+    expect_err("21_fl_drop_f1s_trans_ratio", t21, "Fermi-liquid F1^s transverse ratio mismatch")
+
+    def t22():
+        bad_drude = -wp**2 / (w * (w + sp.I * g1))
+        V.check_fl_drude_term(bad_drude, wp, w, g1, F1s)
+    expect_err("22_fl_drop_f1s_drude", t22, "Fermi-liquid Drude term mismatch")
+
+    def t23():
+        bad_nu = vFs**2 / (5 * g2)
+        V.check_fl_hydro_viscosity(bad_nu, vFs, g2, F1s)
+    expect_err("23_fl_drop_f1s_viscosity", t23, "Fermi-liquid hydrodynamic viscosity mismatch")
+
+    def t24():
+        bad_epsL0 = 3 * wp**2 / (vFs**2 * (1 + F0s) * k**2)
+        V.check_fl_static_longitudinal(bad_epsL0, wp, vFs, k, F0s, F1s)
+    expect_err("24_fl_drop_f1s_static_L", t24, "Fermi-liquid static longitudinal limit mismatch")
+
+    def t25():
+        b_au = V.WP_AU * V.WP_AU / (V.GAM_AU * V.VL_AU)
+        V.check_tf_wavevector(b_au, V.WP_AU, V.VF_AU_TRUE, b_au)
+    expect_err("25_tf_equated_to_bn", t25, "Thomas-Fermi wavevector mismatch")
+
+    print("TAMPER_TESTS_REJECTED=25/25")
 
 
 if __name__ == "__main__":

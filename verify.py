@@ -3,10 +3,12 @@
 
 Verifies four theorems against data/certificates.json using:
 - SymPy 1.14.0 exact symbolic algebra (Boltzmann-Landau continued fractions,
-  Landau Fermi-liquid parameters, Kramers-Kronig subtraction, all-K_n
-  high-k KM instability asymptotics, and Uehling/HTL static scaling),
+  full (F0^s, F1^s) finite-l_max matrix solves and arXiv:2003.06619 Eq. (4)
+  hydrodynamic viscosity, Kramers-Kronig subtraction, all-K_n high-k KM
+  instability asymptotics, and Uehling/HTL static scaling),
 - python-flint 0.9.0 (80-dps Arb interval arithmetic) & mpmath 1.4.1 (60-dps)
-  certifications of exact static KM integrals, real-space screening tails,
+  certifications of exact static KM integrals, real-space screening tails vs.
+  true Thomas-Fermi k_TF = sqrt(3)*wp/vF,
   massive (3+1)D Dirac static susceptibility, and dressed-bubble analyticity,
 - numpy 2.5.4 / scipy 1.18.1 numerical verification of the slab passivity
   lemma (Im R_s >= 0), 150-point Cu dipole grid check against results_heavy.json,
@@ -120,6 +122,44 @@ def check_f_sum_rule_positivity(R_T: float, wp2: float) -> None:
     """Enforce transverse f-sum rule upper bound R_T(k) <= wp^2 (and diamagnetic/orbital-only lower bound R_T(k) >= 0; net paramagnetic systems give R_T(k) < 0)."""
     if R_T < -1e-12 or R_T > wp2 * (1.0 + 1e-12):
         raise ValueError(f"Transverse f-sum rule positivity violated: R_T={R_T:.6g}, wp^2={wp2:.6g}")
+
+
+def check_fl_drude_term(epsD_expr: sp.Expr, wp: sp.Symbol, w: sp.Symbol, g1: sp.Symbol, F1s: sp.Symbol) -> None:
+    """Enforce Fermi-liquid backflow shift gamma_1 -> gamma_1*(1 + F1^s/3) in local Drude term."""
+    expected = -wp**2 / (w * (w + sp.I * g1 * (1 + F1s / 3)))
+    if sp.cancel(epsD_expr - expected) != 0:
+        raise ValueError(f"Fermi-liquid Drude term mismatch: got {epsD_expr}, expected {expected}")
+
+
+def check_fl_transverse_ratio(c2_expr: sp.Expr, w: sp.Symbol, vFs: sp.Symbol, g1: sp.Symbol, g2: sp.Symbol, F1s: sp.Symbol) -> None:
+    """Enforce exact O(k^2) coefficient of Delta_eps^T / Delta_eps^D with nonzero F1^s."""
+    a1 = 1 + F1s / 3
+    expected = a1 * vFs**2 / (5 * (w + sp.I * g1 * a1) * (w + sp.I * g2))
+    if sp.cancel(c2_expr - expected) != 0:
+        raise ValueError(f"Fermi-liquid F1^s transverse ratio mismatch: got {c2_expr}, expected {expected}")
+
+
+def check_fl_hydro_viscosity(nu_expr: sp.Expr, vFs: sp.Symbol, g2: sp.Symbol, F1s: sp.Symbol) -> None:
+    """Enforce hydrodynamic kinematic shear viscosity nu_sh = (1 + F1^s/3)*(vF*)^2 / (5*gamma_2)."""
+    expected = (1 + F1s / 3) * vFs**2 / (5 * g2)
+    if sp.cancel(nu_expr - expected) != 0:
+        raise ValueError(f"Fermi-liquid hydrodynamic viscosity mismatch: got {nu_expr}, expected {expected}")
+
+
+def check_fl_static_longitudinal(epsL0_expr: sp.Expr, wp: sp.Symbol, vFs: sp.Symbol, k: sp.Symbol, F0s: sp.Symbol, F1s: sp.Symbol) -> None:
+    """Enforce static longitudinal limit 3*wp^2 / [(vF*)^2*(1+F0^s)*(1+F1^s/3)*k^2]."""
+    expected = 3 * wp**2 / (vFs**2 * (1 + F0s) * (1 + F1s / 3) * k**2)
+    if sp.cancel(epsL0_expr - expected) != 0:
+        raise ValueError(f"Fermi-liquid static longitudinal limit mismatch: got {epsL0_expr}, expected {expected}")
+
+
+def check_tf_wavevector(k_tf_used: float, wp: float, vF: float, b_n: float) -> None:
+    """Enforce true Thomas-Fermi wavevector k_TF = sqrt(3)*wp/vF rather than KM scale b_n."""
+    k_tf_exact = math.sqrt(3.0) * wp / vF
+    if abs(k_tf_used - b_n) < 0.25 * b_n or abs(k_tf_used - k_tf_exact) > 1e-10 * k_tf_exact:
+        raise ValueError(
+            f"Thomas-Fermi wavevector mismatch: got {k_tf_used:.6g}, expected sqrt(3)*wp/vF={k_tf_exact:.6g} (not b_n={b_n:.6g})"
+        )
 
 
 def check_manifest_integrity(root: Path, expected_sha_map: dict[str, str]) -> None:
@@ -262,11 +302,15 @@ def run_verification(certs: dict) -> dict:
     # THEOREM 1: Boltzmann-Landau CF, Fermi-liquid, QED Dirac, screening
     # ------------------------------------------------------------------
     z = sp.Symbol("z")
+    _leg_cache: dict[tuple[int, int], sp.Rational] = {}
     def leg_sq(m: int, l: int) -> sp.Rational:
-        num = sp.integrate(z * sp.assoc_legendre(l, m, z) * sp.assoc_legendre(l + 1, m, z), (z, -1, 1))
-        n1 = sp.integrate(sp.assoc_legendre(l, m, z) ** 2, (z, -1, 1))
-        n2 = sp.integrate(sp.assoc_legendre(l + 1, m, z) ** 2, (z, -1, 1))
-        return sp.Rational(sp.simplify(num * num / (n1 * n2)))
+        key = (m, l)
+        if key not in _leg_cache:
+            num = sp.integrate(z * sp.assoc_legendre(l, m, z) * sp.assoc_legendre(l + 1, m, z), (z, -1, 1))
+            n1 = sp.integrate(sp.assoc_legendre(l, m, z) ** 2, (z, -1, 1))
+            n2 = sp.integrate(sp.assoc_legendre(l + 1, m, z) ** 2, (z, -1, 1))
+            _leg_cache[key] = sp.Rational(sp.simplify(num * num / (n1 * n2)))
+        return _leg_cache[key]
 
     aT_1, aT_2, aT_3 = leg_sq(1, 1), leg_sq(1, 2), leg_sq(1, 3)
     aL_0, aL_1, aL_2 = leg_sq(0, 0), leg_sq(0, 1), leg_sq(0, 2)
@@ -275,26 +319,162 @@ def run_verification(certs: dict) -> dict:
     _eq_frac(Fraction(int(aL_0.p), int(aL_0.q)), certs["thm1_aL_0"], "thm1_aL_0")
     _eq_frac(Fraction(int(aL_1.p), int(aL_1.q)), certs["thm1_aL_1"], "thm1_aL_1")
 
-    # Verify exact Boltzmann-Landau small-k expansion for arbitrary (gamma_1, gamma_2, F0s, F1s)
-    w, k, vFs, g1, g2, wp, F0s, F1s = sp.symbols("w k vFs g1 g2 wp F0s F1s", positive=True)
-    # 2-harmonic truncation of transverse CF: delta_eps_T = -wp^2 / (w * ((w + I*g1) - aT_1 * vFs^2 k^2 / (w + I*g2)))
-    depsT = -wp**2 / (w * ((w + sp.I * g1) - aT_1 * vFs**2 * k**2 / (w + sp.I * g2)))
-    depsD = -wp**2 / (w * (w + sp.I * g1))
-    ratio_T = sp.series(sp.simplify(depsT / depsD), k, 0, 4)
-    c1_T = sp.simplify(ratio_T.coeff(k, 1))
-    c2_T = sp.simplify(ratio_T.coeff(k, 2))
+    # Verify exact Boltzmann-Landau finite-l_max tridiagonal system for arbitrary (gamma_l, F0s, F1s)
+    # with F_l = 0 for l >= 2, gamma_0 = 0, omega_p^2 = n e^2 / (eps0 m), alpha_l = 1 + F_l/(2l+1).
+    # Unscaled linear system M*c = r (m=1: l=1..Lmax; m=0: l=0..Lmax):
+    #   M_{l,l} = w/alpha_l + I*gamma_l,  M_{l,l+1} = M_{l+1,l} = -sqrt(a_l^(m))*vFs*k,
+    #   Delta_eps_m = -(wp^2 / (w * alpha_1)) * (M^{-1})_{1,1}.
+    w, k, vFs, g1, g2, g3, g4, wp = sp.symbols("w k vFs g1 g2 g3 g4 wp", positive=True)
+    F0s, F1s = sp.symbols("F0s F1s", real=True)
+    alpha0 = 1 + F0s
+    alpha1 = 1 + F1s / 3
+
+    def _bl_matrix_response_sym(m: int, lmax: int, w_expr: sp.Expr, g1_expr: sp.Expr) -> sp.Expr:
+        ls = list(range(abs(m), lmax + 1))
+        n_sz = len(ls)
+        gs = {0: sp.Integer(0), 1: g1_expr, 2: g2, 3: g3, 4: g4}
+        als = {0: alpha0, 1: alpha1}
+        # Exact Schur-complement / backward tridiagonal elimination (equivalent to (M^{-1})_{1,1})
+        # Lower tail l > 1: S_{l} = a_{l-1}^(m) * vFs^2 * k^2 / (M_{l,l} - S_{l+1})
+        S_next = sp.Integer(0)
+        for l in range(lmax, 1, -1):
+            diag = w_expr / als.get(l, sp.Integer(1)) + sp.I * gs.get(l, sp.Integer(0))
+            S_next = leg_sq(m, l - 1) * vFs**2 * k**2 / (diag - S_next)
+        # Upper tail l = 0 (only present for m = 0):
+        S_low = (leg_sq(m, 0) * vFs**2 * k**2 / (w_expr / alpha0)) if m == 0 else sp.Integer(0)
+        eff1 = w_expr / alpha1 + sp.I * g1_expr - S_low - S_next
+        return -(wp**2 / (w_expr * alpha1)) / eff1
+
+    # Also cross-check 3x3 / 4x4 matrix inverse directly against the continued fraction via sp.cancel
+    def _bl_direct_inv_sym(m: int, lmax: int, w_expr: sp.Expr, g1_expr: sp.Expr) -> sp.Expr:
+        ls = list(range(abs(m), lmax + 1))
+        n_sz = len(ls)
+        gs = {0: sp.Integer(0), 1: g1_expr, 2: g2, 3: g3, 4: g4}
+        als = {0: alpha0, 1: alpha1}
+        M = sp.zeros(n_sz, n_sz)
+        for i, l in enumerate(ls):
+            M[i, i] = w_expr / als.get(l, sp.Integer(1)) + sp.I * gs.get(l, sp.Integer(0))
+            if i + 1 < n_sz:
+                cpl = -sp.sqrt(leg_sq(m, l)) * vFs * k
+                M[i, i + 1] = cpl
+                M[i + 1, i] = cpl
+        idx1 = ls.index(1)
+        # Cramer's rule ratio using exact tridiagonal determinant without global simplify
+        sub = M.minor_submatrix(idx1, idx1)
+        c1 = sub.det(method="berkowitz") / M.det(method="berkowitz")
+        return -(wp**2 / (w_expr * alpha1)) * c1
+
+    # Exact transverse lmax=4 response vs continued fraction & direct lmax=3 matrix det ratio
+    depsT_mat = _bl_matrix_response_sym(1, 4, w, g1)
+    depsT_cf = -(wp**2 / w) / (
+        w + sp.I * g1 * alpha1
+        - alpha1 * aT_1 * vFs**2 * k**2 / (w + sp.I * g2 - aT_2 * vFs**2 * k**2 / (w + sp.I * g3 - aT_3 * vFs**2 * k**2 / (w + sp.I * g4)))
+    )
+    if sp.cancel(depsT_mat - depsT_cf) != 0:
+        raise ValueError("Transverse Boltzmann-Landau matrix solve disagrees with F1^s continued fraction")
+    if sp.cancel(_bl_direct_inv_sym(1, 3, w, g1) - _bl_matrix_response_sym(1, 3, w, g1)) != 0:
+        raise ValueError("Transverse direct matrix det ratio disagrees with Schur recurrence")
+    depsD = depsT_mat.subs(k, 0)
+    check_fl_drude_term(depsD, wp, w, g1, F1s)
+
+    ratio_T = sp.series(sp.cancel(depsT_mat / depsD), k, 0, 4)
+    c1_T = sp.cancel(ratio_T.coeff(k, 1))
+    c2_T = sp.cancel(ratio_T.coeff(k, 2))
     check_k_analyticity_odd_term(float(abs(c1_T)))
-    if sp.simplify(c2_T - vFs**2 / (5 * (w + sp.I * g1) * (w + sp.I * g2))) != 0:
-        raise ValueError(f"Boltzmann-Landau transverse k^2 coeff mismatch: {c2_T}")
-    # Check hydrodynamic momentum-conserving limit g1 -> 0 gives Stokes-viscous pole w = -i * (vFs^2 / (5 g2)) * k^2
-    stokes_denom = sp.simplify((w + sp.I * g1 - aT_1 * vFs**2 * k**2 / (w + sp.I * g2)).subs({g1: 0}).subs(w, 0) * sp.I * g2)
-    # Wait: at g1 = 0, w << g2, denom ~ w + I * (vFs^2/(5 g2)) * k^2
+    check_fl_transverse_ratio(c2_T, w, vFs, g1, g2, F1s)
+
+    # Hydrodynamic momentum-conserving limit (gamma_1 = 0, gamma_2 > 0):
+    # Matches arXiv:2003.06619 Eq. (4) nu(w) = (1 + F1^s/3)*(vF*)^2*tau_c / [5*(1 - i*w*tau_c)] with tau_c = 1/gamma_2
+    depsT_hydro = _bl_matrix_response_sym(1, 4, w, sp.Integer(0))
+    inv_hydro = sp.series(sp.cancel(-(wp**2 / w) / depsT_hydro), k, 0, 4)
+    nu_w_sym = sp.cancel(inv_hydro.coeff(k, 2) / sp.I)
+    nu_w_2003 = alpha1 * vFs**2 * (1 / g2) / (5 * (1 - sp.I * w / g2))
+    if sp.cancel(nu_w_sym - nu_w_2003) != 0:
+        raise ValueError(f"Hydrodynamic nu(w) disagrees with arXiv:2003.06619 Eq. (4): {nu_w_sym} vs {nu_w_2003}")
+    nu_sh_sym = sp.cancel(nu_w_sym.subs(w, 0))
+    check_fl_hydro_viscosity(nu_sh_sym, vFs, g2, F1s)
     nu_shear_coeff = sp.Rational(aT_1.p, aT_1.q)
     _eq_frac(Fraction(int(nu_shear_coeff.p), int(nu_shear_coeff.q)), certs["thm1_stokes_visc_coeff"], "thm1_stokes_visc_coeff")
 
-    # Verify longitudinal Einstein diffusion pole & static Thomas-Fermi limit with Landau F0s:
-    # From exact m=0 kinetic eq: (w + I*g1 - (aL_1 vFs^2 k^2)/(w + I*g2))*j = ... -> D = (vFs^2 (1+F0s)) / (3 g1)
-    # Check eps_L(0, k) = 1 + 3*wp^2 / (vFs^2 * (1+F0s) * k^2)
+    # Longitudinal channel (m=0, lmax=4, gamma_0=0): exact static limit & Einstein diffusion pole
+    depsL_mat = _bl_matrix_response_sym(0, 4, w, g1)
+    if sp.cancel(_bl_direct_inv_sym(0, 3, w, g1) - _bl_matrix_response_sym(0, 3, w, g1)) != 0:
+        raise ValueError("Longitudinal direct matrix det ratio disagrees with Schur recurrence")
+    # Static limit w -> 0 at fixed k > 0 directly via cancelled rational denominator
+    # (note sp.cancel converts depsL_mat to a single fraction without 1/w pole)
+    epsL0_num, epsL0_den = sp.fraction(sp.cancel(depsL_mat))
+    epsL0_sym = sp.cancel(epsL0_num.subs(w, 0) / epsL0_den.subs(w, 0))
+    check_fl_static_longitudinal(epsL0_sym, wp, vFs, k, F0s, F1s)
+    # Check Einstein diffusion limit: D = (vFs^2*(1+F0s))/(3*g1), sigma0/eps0 = wp^2/(g1*(1+F1s/3))
+    inv_L = sp.series(sp.cancel(-wp**2 / (w * depsL_mat)), k, 0, 4)
+    L_c0 = sp.cancel(inv_L.coeff(k, 0))
+    L_c2 = sp.cancel(inv_L.coeff(k, 2))
+    D_sym = sp.cancel(sp.cancel(-w * L_c2 / L_c0).subs(w, 0) * sp.I)
+    if sp.cancel(L_c0 - (w + sp.I * g1 * alpha1)) != 0:
+        raise ValueError(f"Longitudinal k=0 denominator mismatch: {L_c0}")
+    if sp.cancel(D_sym - vFs**2 * (1 + F0s) / (3 * g1)) != 0:
+        raise ValueError(f"Longitudinal Einstein diffusion constant mismatch: {D_sym}")
+
+    # Direct numerical lmax=12 Boltzmann-Landau linear-system solve across 5 nonzero (F0s, F1s) pairs
+    def _bl_solve_num(m: int, lmax: int, w_v: complex, k_v: float, vFs_v: float, gs_v: list[float], F0_v: float, F1_v: float, wp_v: float) -> complex:
+        ls = list(range(abs(m), lmax + 1))
+        n_sz = len(ls)
+        M = np.zeros((n_sz, n_sz), dtype=np.complex128)
+        a1_v = 1.0 + F1_v / 3.0
+        for i, l in enumerate(ls):
+            al = (1.0 + F0_v) if l == 0 else (a1_v if l == 1 else 1.0)
+            gl = 0.0 if l == 0 else gs_v[l - 1]
+            M[i, i] = w_v / al + 1j * gl
+            if i + 1 < n_sz:
+                al_m = math.sqrt(((l - m + 1) * (l + m + 1)) / ((2 * l + 1) * (2 * l + 3)))
+                M[i, i + 1] = -al_m * vFs_v * k_v
+                M[i + 1, i] = M[i, i + 1]
+        rhs = np.zeros(n_sz, dtype=np.complex128)
+        idx1 = ls.index(1)
+        rhs[idx1] = 1.0
+        c1 = np.linalg.solve(M, rhs)[idx1]
+        return -(wp_v * wp_v / (w_v * a1_v)) * c1
+
+    fl_num_max_rel_err = 0.0
+    gs_test = [0.7, 1.3, 2.1, 1.7, 2.5, 3.0, 2.8, 3.3, 4.0, 3.7, 4.2, 4.8]
+    for F0_v, F1_v in [(0.0, 0.0), (0.5, 1.2), (-0.4, 3.0), (2.0, -0.9), (1.3, 6.0)]:
+        a0_v = 1.0 + F0_v
+        a1_v = 1.0 + F1_v / 3.0
+        vFs_v = 1.0
+        wp_v = 10.0
+        w_v = 0.8
+        k_small = 1e-4
+        # Drude
+        d_num = _bl_solve_num(1, 12, w_v, 0.0, vFs_v, gs_test, F0_v, F1_v, wp_v)
+        d_ref = -wp_v**2 / (w_v * (w_v + 1j * gs_test[0] * a1_v))
+        fl_num_max_rel_err = max(fl_num_max_rel_err, abs(d_num - d_ref) / abs(d_ref))
+        # Transverse O(k^2) ratio
+        t_num = _bl_solve_num(1, 12, w_v, k_small, vFs_v, gs_test, F0_v, F1_v, wp_v)
+        c2_num = (t_num / d_num - 1.0) / (k_small * k_small)
+        c2_ref = a1_v * vFs_v**2 / (5.0 * (w_v + 1j * gs_test[0] * a1_v) * (w_v + 1j * gs_test[1]))
+        fl_num_max_rel_err = max(fl_num_max_rel_err, abs(c2_num - c2_ref) / abs(c2_ref))
+        # Hydrodynamic viscosity (gamma_1 = 0) at finite w (arXiv:2003.06619 Eq. 4)
+        gs_h = [0.0] + gs_test[1:]
+        th_num = _bl_solve_num(1, 12, w_v, k_small, vFs_v, gs_h, F0_v, F1_v, wp_v)
+        nu_num = (-(wp_v**2 / w_v) / th_num - w_v) / (1j * k_small * k_small)
+        nu_ref = a1_v * vFs_v**2 / (5.0 * (gs_test[1] - 1j * w_v))
+        fl_num_max_rel_err = max(fl_num_max_rel_err, abs(nu_num - nu_ref) / abs(nu_ref))
+        # Static longitudinal limit (w -> 0 at fixed k = 0.2)
+        k_L = 0.2
+        L_num = _bl_solve_num(0, 12, 1e-10, k_L, vFs_v, gs_test, F0_v, F1_v, wp_v)
+        L_ref = 3.0 * wp_v**2 / (vFs_v**2 * a0_v * a1_v * k_L * k_L)
+        fl_num_max_rel_err = max(fl_num_max_rel_err, abs(L_num - L_ref) / abs(L_ref))
+    if fl_num_max_rel_err > 1e-6:
+        raise ValueError(f"Numerical Boltzmann-Landau FL check failed: max rel err = {fl_num_max_rel_err}")
+
+    # Certify exact multipliers at (F0s = 1, F1s = 3)
+    fl_F1s3_drude_g1_mult = Fraction(str(sp.cancel((g1 * alpha1 / g1).subs(F1s, 3))))
+    fl_F1s3_visc_mult = Fraction(str(sp.cancel((nu_sh_sym / (vFs**2 / (5 * g2))).subs(F1s, 3))))
+    fl_F0s1_F1s3_static_L_mult = Fraction(str(sp.cancel((epsL0_sym / (3 * wp**2 / (vFs**2 * k**2))).subs({F0s: 1, F1s: 3}))))
+    _eq_frac(fl_F1s3_drude_g1_mult, certs["thm1_fl_F1s3_drude_g1_mult"], "thm1_fl_F1s3_drude_g1_mult")
+    _eq_frac(fl_F1s3_visc_mult, certs["thm1_fl_F1s3_visc_mult"], "thm1_fl_F1s3_visc_mult")
+    _eq_frac(fl_F0s1_F1s3_static_L_mult, certs["thm1_fl_F0s1_F1s3_static_L_mult"], "thm1_fl_F0s1_F1s3_static_L_mult")
+
     u = sp.Symbol("u", positive=True)
     fT_std = sp.Rational(3, 2) * u**2 - sp.Rational(3, 4) * u * (u**2 - 1) * sp.log((u + 1) / (u - 1))
     fT_ser = sp.series(fT_std, u, sp.oo, 6).removeO()
@@ -324,7 +504,20 @@ def run_verification(certs: dict) -> dict:
         raise ValueError(f"Dirac orbital chi mismatch: {dirac_chi_err}")
     _in_interval(chi_orb_exact, certs["thm1_dirac_chi_over_alpha_kFm1"], "Dirac chi_orb/alpha (kF/m=1)")
 
-    # Verify exact KM static real-space electrostatic screening tail vs Yukawa TF (u = b*r = 10)
+    # Verify exact KM static real-space electrostatic screening tail vs TRUE Thomas-Fermi exp(-k_TF * r)
+    # with k_TF = sqrt(3)*wp/vF (NOT b_n = wp^2/(gamma*v_L), which is ~76x to ~96x larger for Au!)
+    kF_au_true = (3 * math.pi**2 * 5.90e28) ** (1.0 / 3.0)
+    vf_au_free = HBAR * kF_au_true / ME
+    b_au = WP_AU * WP_AU / (GAM_AU * VL_AU)
+    kTF_au_free = math.sqrt(3.0) * WP_AU / vf_au_free
+    kTF_au_eq32 = math.sqrt(3.0) * WP_AU / VF_AU_EQ32
+    check_tf_wavevector(kTF_au_free, WP_AU, vf_au_free, b_au)
+    check_tf_wavevector(kTF_au_eq32, WP_AU, VF_AU_EQ32, b_au)
+    bn_over_kTF_free = b_au / kTF_au_free
+    bn_over_kTF_eq32 = b_au / kTF_au_eq32
+    _in_interval(bn_over_kTF_free, certs["thm1_bn_over_kTF_au_free"], "thm1_bn_over_kTF_au_free")
+    _in_interval(bn_over_kTF_eq32, certs["thm1_bn_over_kTF_au_eq32"], "thm1_bn_over_kTF_au_eq32")
+
     u10 = mp.mpf(10)
     phi_km_10 = (2 / mp.pi) * (mp.ci(u10) * mp.sin(u10) - (mp.si(u10) - mp.pi / 2) * mp.cos(u10))
     phi_km_10_quad = (2 / mp.pi) * mp.quadosc(lambda t: mp.sin(t) / (t + u10), [0, mp.inf], period=2 * mp.pi)
@@ -332,8 +525,15 @@ def run_verification(certs: dict) -> dict:
     if km_screen_quad_err > 1e-30:
         raise ValueError(f"KM real-space screening integral mismatch: {km_screen_quad_err}")
     _in_interval(float(phi_km_10), certs["thm1_km_screen_br10"], "KM screening phi/phi_C (br=10)")
-    km_over_tf_10 = float(phi_km_10 / mp.exp(-u10))
-    _in_interval(km_over_tf_10, certs["thm1_km_over_tf_br10"], "KM/TF ratio (br=10)")
+    km_over_tf_free_10 = float(phi_km_10 / mp.exp(-u10 / mp.mpf(bn_over_kTF_free)))
+    km_over_tf_eq32_10 = float(phi_km_10 / mp.exp(-u10 / mp.mpf(bn_over_kTF_eq32)))
+    _in_interval(km_over_tf_free_10, certs["thm1_km_over_tf_free_br10"], "KM/TF_free ratio (br=10)")
+    _in_interval(km_over_tf_eq32_10, certs["thm1_km_over_tf_eq32_br10"], "KM/TF_eq32 ratio (br=10)")
+    # Confirm large-distance 1/r^2 tail still dominates true TF screening for k_TF*r >> 1 (b_n*r = 10000)
+    u1e4 = mp.mpf(10000)
+    phi_km_1e4 = (2 / mp.pi) * (mp.ci(u1e4) * mp.sin(u1e4) - (mp.si(u1e4) - mp.pi / 2) * mp.cos(u1e4))
+    if float(phi_km_1e4 / mp.exp(-u1e4 / mp.mpf(bn_over_kTF_free))) < 1e40:
+        raise ValueError("Expected KM 1/r^2 tail to dominate true TF screening at b_n*r=10000")
 
     # ------------------------------------------------------------------
     # THEOREM 2: KK identity, Arb Eq.(12)/(17) check, all-K_n instability
@@ -498,6 +698,12 @@ def run_verification(certs: dict) -> dict:
         raise ValueError("results_heavy.json 5-oscillator growing mode count mismatch at 500 k_crit")
     if rh["part4_microscopic_arb"]["dirac_tot_thermal_landau_check"]["rel_err"] >= 1e-3:
         raise ValueError("results_heavy.json finite-T Dirac Landau-level check exceeded 1e-3 rel_err")
+    scales = rh["part4_microscopic_arb"]["au_screening_scales"]
+    if abs(scales["b_over_kTF_free"] - bn_over_kTF_free) > 1e-9 or abs(scales["b_over_kTF_eq32"] - bn_over_kTF_eq32) > 1e-9:
+        raise ValueError("results_heavy.json au_screening_scales mismatch")
+    row10 = [r for r in rh["part4_microscopic_arb"]["km_electrostatic_screening"] if r["b_r"] == 10.0][0]
+    if abs(row10["KM_over_TF_free"] - km_over_tf_free_10) > 1e-9 or abs(row10["KM_over_TF_eq32"] - km_over_tf_eq32_10) > 1e-9:
+        raise ValueError("results_heavy.json km_electrostatic_screening TF ratio mismatch at b_r=10")
 
     # Universal tail bound at worst corner (fd=12 Hz, h=42 mm, x=42 mm)
     j11 = float(special.jn_zeros(1, 1)[0])
@@ -573,10 +779,17 @@ def run_verification(certs: dict) -> dict:
         "thm1_aL_1": str(Fraction(int(aL_1.p), int(aL_1.q))),
         "thm1_aT_1": str(Fraction(int(aT_1.p), int(aT_1.q))),
         "thm1_aT_2": str(Fraction(int(aT_2.p), int(aT_2.q))),
+        "thm1_bn_over_kTF_au_eq32": round(bn_over_kTF_eq32, 4),
+        "thm1_bn_over_kTF_au_free": round(bn_over_kTF_free, 4),
         "thm1_bubble_o6_rem": float(f"{bub_err:.6e}"),
         "thm1_dirac_chi_err": f"{dirac_chi_err:.3e}",
         "thm1_dirac_chi_over_alpha_kFm1": round(chi_orb_exact, 10),
-        "thm1_km_over_tf_br10": round(km_over_tf_10, 4),
+        "thm1_fl_F0s1_F1s3_static_L_mult": str(fl_F0s1_F1s3_static_L_mult),
+        "thm1_fl_F1s3_drude_g1_mult": str(fl_F1s3_drude_g1_mult),
+        "thm1_fl_F1s3_visc_mult": str(fl_F1s3_visc_mult),
+        "thm1_fl_num_max_rel_err": float(f"{fl_num_max_rel_err:.3e}"),
+        "thm1_km_over_tf_eq32_br10": round(km_over_tf_eq32_10, 6),
+        "thm1_km_over_tf_free_br10": round(km_over_tf_free_10, 6),
         "thm1_km_screen_br10": round(float(phi_km_10), 10),
         "thm1_km_screen_quad_err": f"{km_screen_quad_err:.3e}",
         "thm2_5osc_imw_500kcrit": float(f"{imw_500:.8e}"),

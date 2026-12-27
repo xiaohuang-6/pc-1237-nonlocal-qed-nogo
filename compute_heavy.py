@@ -808,20 +808,48 @@ def part4_microscopic_arb() -> dict:
     # 1. Exact 3D real-space electrostatic screening of point charge in KM:
     #    phi_KM(r) / (Q / (4 pi eps0 r)) = (2/pi) * int_0^inf sin(k r) / (k + b) dk
     #    Exact formula: (2/pi) * [ci(u)*sin(u) - si(u)*cos(u)], where si(u) = Si(u) - pi/2, u = b*r
+    #    Compare against TRUE Thomas-Fermi screening exp(-k_TF * r) with k_TF = sqrt(3)*wp/v_F
+    #    (NOT exp(-b*r), since b_Au = wp^2/(gamma*v_L) >> k_TF!).
     import mpmath as mp
     mp.mp.dps = 60
+    b_au = WP_AU * WP_AU / (GAM_AU * VL_AU)
+    kF_au_free = (3.0 * math.pi**2 * 5.90e28) ** (1.0 / 3.0)
+    vf_au_free = HBAR * kF_au_free / ME
+    kTF_free = math.sqrt(3.0) * WP_AU / vf_au_free
+    kTF_eq32 = math.sqrt(3.0) * WP_AU / VF_AU_EQ32
+    b_over_kTF_free = b_au / kTF_free
+    b_over_kTF_eq32 = b_au / kTF_eq32
+    au_screening_scales = {
+        "b_Au_m_inv": b_au,
+        "vf_au_free_m_s": vf_au_free,
+        "vf_au_eq32_m_s": VF_AU_EQ32,
+        "vL_au_m_s": VL_AU,
+        "kTF_free_m_inv": kTF_free,
+        "kTF_eq32_m_inv": kTF_eq32,
+        "b_over_kTF_free": b_over_kTF_free,
+        "b_over_kTF_eq32": b_over_kTF_eq32,
+    }
     km_screen = []
-    for u_val in [1.0, 5.0, 10.0, 50.0, 100.0]:
+    for u_val in [1.0, 5.0, 10.0, 50.0, 100.0, 1000.0, 10000.0]:
         u = mp.mpf(u_val)
         exact = (2 / mp.pi) * (mp.ci(u) * mp.sin(u) - (mp.si(u) - mp.pi / 2) * mp.cos(u))
         quad_v = (2 / mp.pi) * mp.quadosc(lambda t: mp.sin(t) / (t + u), [0, mp.inf], period=2 * mp.pi) if u_val <= 10 else None
         # Also asymptotic: (2/pi) * (1/u - 2/u^3 + 24/u^5)
         asym = (2 / mp.pi) * (1 / u - 2 / u**3 + 24 / u**5)
-        tf_exp = mp.exp(-u)
+        kTF_free_r = u / mp.mpf(b_over_kTF_free)
+        kTF_eq32_r = u / mp.mpf(b_over_kTF_eq32)
+        tf_free = mp.exp(-kTF_free_r)
+        tf_eq32 = mp.exp(-kTF_eq32_r)
         km_screen.append({
-            "b_r": u_val, "phi_KM_ratio": float(exact),
-            "asym_2_over_pi_br": float(asym), "phi_TF_exp": float(tf_exp),
-            "KM_over_TF": float(exact / tf_exp),
+            "b_r": u_val,
+            "phi_KM_ratio": float(exact),
+            "asym_2_over_pi_br": float(asym),
+            "kTF_free_r": float(kTF_free_r),
+            "phi_TF_free": float(tf_free),
+            "KM_over_TF_free": float(exact / tf_free),
+            "kTF_eq32_r": float(kTF_eq32_r),
+            "phi_TF_eq32": float(tf_eq32),
+            "KM_over_TF_eq32": float(exact / tf_eq32),
             "quad_err": float(abs(exact - quad_v)) if quad_v is not None else None,
         })
 
@@ -944,6 +972,7 @@ def part4_microscopic_arb() -> dict:
         })
 
     return {
+        "au_screening_scales": au_screening_scales,
         "km_electrostatic_screening": km_screen,
         "km_static_magnetic_z_profile": km_mag_z,
         "dirac_3d_orbital_chi": dirac_chi,
